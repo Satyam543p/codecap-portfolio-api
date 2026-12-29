@@ -1,0 +1,214 @@
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from ..db import get_session
+from ..models import (
+    ContentBundleOut,
+    GuestbookCreate,
+    GuestbookOut,
+    GuestbookRecord,
+    PostPayload,
+    PostRecord,
+    ProfilePayload,
+    ProfileRecord,
+    ProjectDecision,
+    ProjectLinks,
+    ProjectMedia,
+    ProjectPayload,
+    ProjectRecord,
+    TimelinePayload,
+    TimelineRecord,
+)
+
+router = APIRouter(prefix="/api/v1", tags=["public"])
+
+
+def _profile_to_out(rec: ProfileRecord) -> ProfilePayload:
+    return ProfilePayload(
+        name=rec.name,
+        roleLine=rec.role_line,
+        oneLiner=rec.one_liner,
+        availability=rec.availability,
+        gradYear=rec.grad_year,
+        currentFocus=rec.current_focus,
+        email=rec.email,
+        githubUrl=rec.github_url,
+        linkedinUrl=rec.linkedin_url,
+        twitterUrl=rec.twitter_url,
+        instagramUrl=rec.instagram_url,
+        resumeUrl=rec.resume_url,
+        avatarUrl=rec.avatar_url,
+        location=rec.location,
+        portraitBadge=rec.portrait_badge,
+        dailyMood=rec.daily_mood,
+        aboutBio=rec.about_bio,
+        highlights=json.loads(rec.highlights_json or "[]"),
+        heroHeadline=rec.hero_headline,
+        footerTagline=rec.footer_tagline,
+        footerAvailability=rec.footer_availability,
+    )
+
+
+def _project_to_out(rec: ProjectRecord) -> ProjectPayload:
+    return ProjectPayload(
+        slug=rec.slug,
+        title=rec.title,
+        oneLiner=rec.one_liner,
+        description=rec.description,
+        role=rec.role,
+        period=rec.period,
+        status=rec.status,  # type: ignore[arg-type]
+        stack=json.loads(rec.stack_json),
+        problem=rec.problem,
+        decisions=[ProjectDecision(**d) for d in json.loads(rec.decisions_json)],
+        hardPart=rec.hard_part,
+        outcome=rec.outcome,
+        links=ProjectLinks(live=rec.live_url, repo=rec.repo_url),
+        media=[ProjectMedia(**m) for m in json.loads(rec.media_json)],
+        layout=rec.layout,  # type: ignore[arg-type]
+        askPrompts=json.loads(rec.ask_prompts_json),
+        featuredOnHome=bool(rec.featured_on_home),
+        sortOrder=rec.sort_order,
+        eyebrow=rec.eyebrow,
+        category=rec.category,  # type: ignore[arg-type]
+        cardShape=rec.card_shape,  # type: ignore[arg-type]
+    )
+
+
+def _timeline_to_out(rec: TimelineRecord) -> TimelinePayload:
+    return TimelinePayload(
+        id=rec.slug_id,
+        title=rec.title,
+        period=rec.period,
+        whatChanged=rec.what_changed,
+        artifactUrl=rec.artifact_url,
+        artifactLabel=rec.artifact_label,
+        sortOrder=rec.sort_order,
+        shortLabel=rec.short_label,
+        showOnHome=True if rec.show_on_home is None else bool(rec.show_on_home),
+    )
+
+
+def _post_to_out(rec: PostRecord) -> PostPayload:
+    return PostPayload(
+        slug=rec.slug,
+        title=rec.title,
+        summary=rec.summary,
+        publishedAt=rec.published_at,
+        tags=json.loads(rec.tags_json),
+        bodyMarkdown=rec.body_markdown,
+        published=rec.published,
+        coverImage=rec.cover_image,
+        accentColor=rec.accent_color,  # type: ignore[arg-type]
+        readTimeOverride=rec.read_time_override,
+        category=rec.category,
+    )
+
+
+def _guestbook_to_out(rec: GuestbookRecord) -> GuestbookOut:
+    return GuestbookOut(
+        id=str(rec.id or 0),
+        author=rec.author,
+        roleOrOrg=rec.role_or_org,
+        message=rec.message,
+        createdAt=rec.created_at,
+        approved=rec.approved,
+        pinned=bool(rec.pinned),
+    )
+
+
+@router.get("/content", response_model=ContentBundleOut)
+async def get_portfolio_content(
+    session: AsyncSession = Depends(get_session),
+) -> ContentBundleOut:
+    profile_rec = (
+        await session.exec(select(ProfileRecord).where(ProfileRecord.id == 1))
+    ).first()
+    if not profile_rec:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profile not initialized.",
+        )
+
+    projects_recs = (
+        await session.exec(select(ProjectRecord).order_by(ProjectRecord.sort_order))
+    ).all()
+    timeline_recs = (
+        await session.exec(select(TimelineRecord).order_by(TimelineRecord.sort_order))
+    ).all()
+
+    return ContentBundleOut(
+        profile=_profile_to_out(profile_rec),
+        projects=[_project_to_out(p) for p in projects_recs],
+        timeline=[_timeline_to_out(t) for t in timeline_recs],
+    )
+
+
+@router.get("/posts", response_model=list[PostPayload])
+async def list_published_posts(
+    session: AsyncSession = Depends(get_session),
+) -> list[PostPayload]:
+    recs = (
+        await session.exec(
+            select(PostRecord)
+            .where(PostRecord.published == True)  # noqa: E712
+            .order_by(PostRecord.published_at.desc())
+        )
+    ).all()
+    return [_post_to_out(p) for p in recs]
+
+
+@router.get("/posts/{slug}", response_model=PostPayload)
+async def get_published_post(
+    slug: str,
+    session: AsyncSession = Depends(get_session),
+) -> PostPayload:
+    rec = (
+        await session.exec(
+            select(PostRecord).where(
+                PostRecord.slug == slug,
+                PostRecord.published == True,  # noqa: E712
+            )
+        )
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found.")
+    return _post_to_out(rec)
+
+
+@router.get("/guestbook", response_model=list[GuestbookOut])
+async def list_approved_guestbook(
+    session: AsyncSession = Depends(get_session),
+) -> list[GuestbookOut]:
+    recs = (
+        await session.exec(
+            select(GuestbookRecord)
+            .where(GuestbookRecord.approved == True)  # noqa: E712
+            .order_by(GuestbookRecord.pinned.desc(), GuestbookRecord.id.desc())
+        )
+    ).all()
+    return [_guestbook_to_out(g) for g in recs]
+
+
+@router.post(
+    "/guestbook",
+    response_model=GuestbookOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_guestbook_entry(
+    body: GuestbookCreate,
+    session: AsyncSession = Depends(get_session),
+) -> GuestbookOut:
+    rec = GuestbookRecord(
+        author=body.author.strip(),
+        role_or_org=body.roleOrOrg.strip() if body.roleOrOrg else None,
+        message=body.message.strip(),
+        approved=False,
+    )
+    session.add(rec)
+    await session.commit()
+    await session.refresh(rec)
+    return _guestbook_to_out(rec)

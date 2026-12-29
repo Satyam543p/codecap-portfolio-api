@@ -1,0 +1,122 @@
+from pathlib import Path
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlmodel import SQLModel
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from app.config import settings
+from app.db import get_session
+from app.main import app
+from app.seed import seed_if_empty
+
+
+@pytest.fixture
+async def client(tmp_path: Path):
+    db_path = tmp_path / "test.db"
+    test_engine = create_async_engine(
+        f"sqlite+aiosqlite:///{db_path.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    async with test_engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+
+    session_maker = async_sessionmaker(
+        test_engine, class_=AsyncSession, expire_on_commit=False
+    )
+    async with session_maker() as session:
+        await seed_if_empty(session)
+
+    async def override_get_session():
+        async with session_maker() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_get_session
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac
+    app.dependency_overrides.clear()
+    await test_engine.dispose()
+
+
+async def test_health_endpoints(client: AsyncClient) -> None:
+    r1 = await client.get("/health")
+    assert r1.status_code == 200
+    assert r1.json() == {"status": "ok"}
+
+    r2 = await client.get("/health/db")
+    assert r2.status_code == 200
+    assert r2.json() == {"status": "ok", "database": "reachable"}
+
+
+async def test_public_content_and_posts(client: AsyncClient) -> None:
+    res = await client.get("/api/v1/content")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["profile"]["name"] == "Satyam Pandey"
+    assert len(data["projects"]) >= 5
+    assert len(data["timeline"]) == 5
+
+    posts = await client.get("/api/v1/posts")
+    assert posts.status_code == 200
+    assert len(posts.json()) >= 1
+
+
+async def test_guestbook_moderation_flow(client: AsyncClient) -> None:
+    # Public submission starts unapproved
+    sub = await client.post(
+        "/api/v1/guestbook",
+        json={"author": "Alex", "roleOrOrg": "Engineer", "message": "Clean portfolio!"},
+    )
+    assert sub.status_code == 201
+    created = sub.json()
+    assert created["approved"] is False
+
+    # Not visible publicly yet
+    pub_before = await client.get("/api/v1/guestbook")
+    assert all(e["author"] != "Alex" for e in pub_before.json())
+
+    # Admin endpoints reject missing token
+    unauth = await client.patch(f"/api/v1/admin/guestbook/{created['id']}/approve")
+    assert unauth.status_code == 401
+
+    # Admin approves entry
+    headers = {"Authorization": f"Bearer {settings.admin_token}"}
+    appr = await client.patch(
+        f"/api/v1/admin/guestbook/{created['id']}/approve?approved=true",
+        headers=headers,
+    )
+    assert appr.status_code == 200
+    assert appr.json()["approved"] is True
+
+    # Now visible publicly
+    pub_after = await client.get("/api/v1/guestbook")
+    assert any(e["author"] == "Alex" for e in pub_after.json())
+
+
+async def test_admin_project_crud(client: AsyncClient) -> None:
+    headers = {"Authorization": f"Bearer {settings.admin_token}"}
+    new_proj = {
+        "slug": "test-cms-app",
+        "title": "Test CMS App",
+        "oneLiner": "Managed via FastAPI CMS.",
+        "role": "Author",
+        "period": "2026",
+        "status": "live",
+        "stack": ["FastAPI", "React"],
+        "problem": "Dynamic portfolio updates.",
+        "decisions": [{"choice": "SQLModel", "rejected": "Raw JSON", "why": "Typed DB."}],
+        "hardPart": "Zero-downtime seeding.",
+        "links": {"repo": "https://github.com/Satyam543p"},
+        "media": [],
+        "layout": "spread",
+        "askPrompts": ["Tell me about Test CMS App"],
+        "sortOrder": 99,
+    }
+    created = await client.post("/api/v1/admin/projects", json=new_proj, headers=headers)
+    assert created.status_code == 201
+    assert created.json()["slug"] == "test-cms-app"
+
+    deleted = await client.delete("/api/v1/admin/projects/test-cms-app", headers=headers)
+    assert deleted.status_code == 204
