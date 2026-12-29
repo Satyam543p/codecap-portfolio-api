@@ -13,6 +13,12 @@ async def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@router.get("/healthz")
+async def healthz_check() -> dict[str, str]:
+    """Render health check endpoint."""
+    return {"status": "ok"}
+
+
 @router.get("/health/db")
 async def health_db_check(
     session: AsyncSession = Depends(get_session),
