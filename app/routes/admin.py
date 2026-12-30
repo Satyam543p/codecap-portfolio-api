@@ -9,6 +9,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from ..auth import require_admin
 from ..db import get_session
 from ..models import (
+    ContentBundleOut,
     GuestbookOut,
     GuestbookRecord,
     GuestbookUpdate,
@@ -44,6 +45,47 @@ ALLOWED_IMAGE_TYPES: dict[str, str] = {
     "image/gif": ".gif",
 }
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+
+@router.get("/snapshot")
+async def get_admin_snapshot(
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, object]:
+    profile_rec = (
+        await session.exec(select(ProfileRecord).where(ProfileRecord.id == 1))
+    ).first()
+    if not profile_rec:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profile not initialized.",
+        )
+
+    projects_recs = (
+        await session.exec(select(ProjectRecord).order_by(ProjectRecord.sort_order))
+    ).all()
+    timeline_recs = (
+        await session.exec(select(TimelineRecord).order_by(TimelineRecord.sort_order))
+    ).all()
+    posts_recs = (
+        await session.exec(select(PostRecord).order_by(PostRecord.published_at.desc()))
+    ).all()
+    guestbook_recs = (
+        await session.exec(
+            select(GuestbookRecord).order_by(
+                GuestbookRecord.pinned.desc(), GuestbookRecord.id.desc()
+            )
+        )
+    ).all()
+
+    return {
+        "content": ContentBundleOut(
+            profile=_profile_to_out(profile_rec),
+            projects=[_project_to_out(p) for p in projects_recs],
+            timeline=[_timeline_to_out(t) for t in timeline_recs],
+        ),
+        "posts": [_post_to_out(p) for p in posts_recs],
+        "guestbook": [_guestbook_to_out(g) for g in guestbook_recs],
+    }
 
 
 @router.post("/upload")
