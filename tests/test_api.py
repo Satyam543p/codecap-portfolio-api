@@ -125,3 +125,36 @@ async def test_admin_project_crud(client: AsyncClient) -> None:
 
     deleted = await client.delete("/api/v1/admin/projects/test-cms-app", headers=headers)
     assert deleted.status_code == 204
+
+
+async def test_post_engagement_flow(client: AsyncClient) -> None:
+    slug = "building-gateconsole"
+
+    initial = await client.get(f"/api/v1/posts/{slug}/engagement")
+    assert initial.status_code == 200
+    assert initial.json()["likesCount"] == 0
+    assert initial.json()["comments"] == []
+
+    liked = await client.post(f"/api/v1/posts/{slug}/like", json={"delta": 1})
+    assert liked.status_code == 200
+    assert liked.json()["likesCount"] == 1
+
+    created = await client.post(
+        f"/api/v1/posts/{slug}/comments",
+        json={"author": "Friend", "text": "[bolt|dino] Great write-up!"},
+    )
+    assert created.status_code == 201
+    comment_id = created.json()["id"]
+
+    edited = await client.patch(
+        f"/api/v1/posts/{slug}/comments/{comment_id}",
+        json={"text": "[bolt|dino] Updated reply!"},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["text"] == "[bolt|dino] Updated reply!"
+
+    fetched = await client.get(f"/api/v1/posts/{slug}/engagement")
+    assert fetched.status_code == 200
+    assert fetched.json()["likesCount"] == 1
+    assert len(fetched.json()["comments"]) == 1
+    assert fetched.json()["comments"][0]["author"] == "Friend"

@@ -120,6 +120,31 @@ class GuestbookOut(BaseModel):
     pinned: bool = False
 
 
+class PostCommentCreate(BaseModel):
+    author: str = Field(min_length=1, max_length=80)
+    text: str = Field(min_length=1, max_length=600)
+
+
+class PostCommentUpdate(BaseModel):
+    text: str = Field(min_length=1, max_length=600)
+
+
+class PostCommentOut(BaseModel):
+    id: str
+    author: str
+    text: str
+    createdAt: str
+
+
+class PostLikeIn(BaseModel):
+    delta: Literal[1, -1] = 1
+
+
+class PostEngagementOut(BaseModel):
+    likesCount: int
+    comments: list[PostCommentOut]
+
+
 class ContentBundleOut(BaseModel):
     profile: ProfilePayload
     projects: list[ProjectPayload]
@@ -230,3 +255,22 @@ class GuestbookRecord(SQLModel, table=True):
     )
     approved: bool = False
     pinned: bool = False
+
+
+class PostLikeRecord(SQLModel, table=True):
+    __tablename__ = "post_likes"
+
+    slug: str = SQLField(primary_key=True)
+    likes_count: int = 0
+
+
+class PostCommentRecord(SQLModel, table=True):
+    __tablename__ = "post_comments"
+
+    id: int | None = SQLField(default=None, primary_key=True)
+    slug: str = SQLField(index=True)
+    author: str
+    text: str
+    created_at: str = SQLField(
+        default_factory=lambda: datetime.now(UTC).isoformat()
+    )

@@ -12,6 +12,13 @@ from ..models import (
     GuestbookCreate,
     GuestbookOut,
     GuestbookRecord,
+    PostCommentCreate,
+    PostCommentOut,
+    PostCommentRecord,
+    PostCommentUpdate,
+    PostEngagementOut,
+    PostLikeIn,
+    PostLikeRecord,
     PostPayload,
     PostRecord,
     ProfilePayload,
@@ -233,3 +240,100 @@ async def submit_guestbook_entry(
     await session.commit()
     await session.refresh(rec)
     return _guestbook_to_out(rec)
+
+
+def _comment_to_out(rec: PostCommentRecord) -> PostCommentOut:
+    return PostCommentOut(
+        id=str(rec.id or 0),
+        author=rec.author,
+        text=rec.text,
+        createdAt=rec.created_at,
+    )
+
+
+@router.get("/posts/{slug}/engagement", response_model=PostEngagementOut)
+async def get_post_engagement(
+    slug: str,
+    session: AsyncSession = Depends(get_session),
+) -> PostEngagementOut:
+    like_rec = (
+        await session.exec(select(PostLikeRecord).where(PostLikeRecord.slug == slug))
+    ).first()
+    comment_recs = (
+        await session.exec(
+            select(PostCommentRecord)
+            .where(PostCommentRecord.slug == slug)
+            .order_by(PostCommentRecord.id.desc())
+        )
+    ).all()
+    return PostEngagementOut(
+        likesCount=like_rec.likes_count if like_rec else 0,
+        comments=[_comment_to_out(c) for c in comment_recs],
+    )
+
+
+@router.post("/posts/{slug}/like")
+async def toggle_post_like(
+    slug: str,
+    body: PostLikeIn,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, int]:
+    like_rec = (
+        await session.exec(select(PostLikeRecord).where(PostLikeRecord.slug == slug))
+    ).first()
+    if not like_rec:
+        like_rec = PostLikeRecord(slug=slug, likes_count=max(0, body.delta))
+        session.add(like_rec)
+    else:
+        like_rec.likes_count = max(0, like_rec.likes_count + body.delta)
+        session.add(like_rec)
+    await session.commit()
+    await session.refresh(like_rec)
+    return {"likesCount": like_rec.likes_count}
+
+
+@router.post(
+    "/posts/{slug}/comments",
+    response_model=PostCommentOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_post_comment(
+    slug: str,
+    body: PostCommentCreate,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> PostCommentOut:
+    _check_guestbook_rate_limit(request)
+    rec = PostCommentRecord(
+        slug=slug,
+        author=body.author.strip(),
+        text=body.text.strip(),
+    )
+    session.add(rec)
+    await session.commit()
+    await session.refresh(rec)
+    return _comment_to_out(rec)
+
+
+@router.patch("/posts/{slug}/comments/{comment_id}", response_model=PostCommentOut)
+async def update_post_comment(
+    slug: str,
+    comment_id: int,
+    body: PostCommentUpdate,
+    session: AsyncSession = Depends(get_session),
+) -> PostCommentOut:
+    rec = (
+        await session.exec(
+            select(PostCommentRecord).where(
+                PostCommentRecord.id == comment_id,
+                PostCommentRecord.slug == slug,
+            )
+        )
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found.")
+    rec.text = body.text.strip()
+    session.add(rec)
+    await session.commit()
+    await session.refresh(rec)
+    return _comment_to_out(rec)
