@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     openrouter_model: str = "openai/gpt-4o-mini"
     codecaptain_system_prompt: str = ""
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
+    supabase_storage_bucket: str = "uploads"
 
     @property
     def async_database_url(self) -> str:

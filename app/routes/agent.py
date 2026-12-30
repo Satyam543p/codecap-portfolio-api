@@ -4,7 +4,7 @@ import json
 import logging
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -12,6 +12,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from ..config import settings
 from ..db import get_session
 from ..models import PostRecord, ProfileRecord, ProjectRecord, TimelineRecord
+from ..rate_limit import check_rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -107,8 +108,16 @@ async def _build_portfolio_context(session: AsyncSession) -> str:
 @router.post("/chat", response_model=AgentChatResponse)
 async def chat_with_codecaptain(
     body: AgentChatRequest,
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> AgentChatResponse:
+    check_rate_limit(
+        "agent_chat",
+        request,
+        max_hits=12,
+        window_sec=60.0,
+        detail="CodeCaptain rate limit reached. Please wait a minute before asking again.",
+    )
     api_key = settings.openrouter_api_key.strip()
     if not api_key:
         raise HTTPException(

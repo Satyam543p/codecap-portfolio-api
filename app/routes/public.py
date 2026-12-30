@@ -1,6 +1,4 @@
 import json
-import time
-from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlmodel import select
@@ -31,25 +29,9 @@ from ..models import (
     TimelinePayload,
     TimelineRecord,
 )
+from ..rate_limit import check_rate_limit
 
 router = APIRouter(prefix="/api/v1", tags=["public"])
-
-_GUESTBOOK_RATE_WINDOW_SEC = 60.0
-_GUESTBOOK_MAX_PER_WINDOW = 5
-_guestbook_hits: dict[str, list[float]] = defaultdict(list)
-
-
-def _check_guestbook_rate_limit(request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
-    now = time.monotonic()
-    recent = [t for t in _guestbook_hits[ip] if now - t < _GUESTBOOK_RATE_WINDOW_SEC]
-    if len(recent) >= _GUESTBOOK_MAX_PER_WINDOW:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many guestbook notes. Please wait a minute before posting again.",
-        )
-    recent.append(now)
-    _guestbook_hits[ip] = recent
 
 
 def _profile_to_out(rec: ProfileRecord) -> ProfilePayload:
@@ -229,7 +211,13 @@ async def submit_guestbook_entry(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> GuestbookOut:
-    _check_guestbook_rate_limit(request)
+    check_rate_limit(
+        "guestbook",
+        request,
+        max_hits=5,
+        window_sec=60.0,
+        detail="Too many notes posted. Please wait a minute before posting again.",
+    )
     rec = GuestbookRecord(
         author=body.author.strip(),
         role_or_org=body.roleOrOrg.strip() if body.roleOrOrg else None,
@@ -276,8 +264,16 @@ async def get_post_engagement(
 async def toggle_post_like(
     slug: str,
     body: PostLikeIn,
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, int]:
+    check_rate_limit(
+        "post_like",
+        request,
+        max_hits=20,
+        window_sec=60.0,
+        detail="Too many like requests. Please slow down.",
+    )
     like_rec = (
         await session.exec(select(PostLikeRecord).where(PostLikeRecord.slug == slug))
     ).first()
@@ -303,7 +299,13 @@ async def add_post_comment(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> PostCommentOut:
-    _check_guestbook_rate_limit(request)
+    check_rate_limit(
+        "guestbook",
+        request,
+        max_hits=5,
+        window_sec=60.0,
+        detail="Too many notes posted. Please wait a minute before posting again.",
+    )
     rec = PostCommentRecord(
         slug=slug,
         author=body.author.strip(),

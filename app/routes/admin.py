@@ -2,11 +2,13 @@ import json
 import uuid
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from ..auth import require_admin
+from ..config import settings
 from ..db import get_session
 from ..models import (
     ContentBundleOut,
@@ -105,9 +107,40 @@ async def upload_image(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail="Image must be 5 MB or smaller.",
         )
-    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     ext = ALLOWED_IMAGE_TYPES[content_type]
     filename = f"{uuid.uuid4().hex}{ext}"
+
+    supa_url = settings.supabase_url.strip().rstrip("/")
+    supa_key = settings.supabase_service_role_key.strip()
+    bucket = settings.supabase_storage_bucket.strip() or "uploads"
+    if supa_url and supa_key:
+        upload_endpoint = f"{supa_url}/storage/v1/object/{bucket}/{filename}"
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                res = await client.post(
+                    upload_endpoint,
+                    content=data,
+                    headers={
+                        "Authorization": f"Bearer {supa_key}",
+                        "apikey": supa_key,
+                        "Content-Type": content_type,
+                        "x-upsert": "true",
+                    },
+                )
+                if res.status_code >= 400:
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail=f"Supabase Storage upload failed ({res.status_code}).",
+                    )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Supabase Storage error: {exc}",
+            ) from exc
+        public_url = f"{supa_url}/storage/v1/object/public/{bucket}/{filename}"
+        return {"url": public_url, "filename": filename}
+
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     (UPLOADS_DIR / filename).write_bytes(data)
     base_url = str(request.base_url).rstrip("/")
     return {"url": f"{base_url}/uploads/{filename}", "filename": filename}
