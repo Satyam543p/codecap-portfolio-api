@@ -64,35 +64,40 @@ async def test_public_content_and_posts(client: AsyncClient) -> None:
 
 
 async def test_guestbook_moderation_flow(client: AsyncClient) -> None:
-    # Public submission starts unapproved
+    # Public submission is auto-published immediately
     sub = await client.post(
         "/api/v1/guestbook",
         json={"author": "Alex", "roleOrOrg": "Engineer", "message": "Clean portfolio!"},
     )
     assert sub.status_code == 201
     created = sub.json()
-    assert created["approved"] is False
+    assert created["approved"] is True
 
-    # Not visible publicly yet
-    pub_before = await client.get("/api/v1/guestbook")
-    assert all(e["author"] != "Alex" for e in pub_before.json())
+    # Immediately visible publicly
+    pub_after = await client.get("/api/v1/guestbook")
+    assert any(e["author"] == "Alex" for e in pub_after.json())
 
     # Admin endpoints reject missing token
     unauth = await client.patch(f"/api/v1/admin/guestbook/{created['id']}/approve")
     assert unauth.status_code == 401
 
-    # Admin approves entry
+    # Admin can still hide or delete any entry
     headers = {"Authorization": f"Bearer {settings.admin_token}"}
-    appr = await client.patch(
-        f"/api/v1/admin/guestbook/{created['id']}/approve?approved=true",
+    hide = await client.patch(
+        f"/api/v1/admin/guestbook/{created['id']}/approve?approved=false",
         headers=headers,
     )
-    assert appr.status_code == 200
-    assert appr.json()["approved"] is True
+    assert hide.status_code == 200
+    assert hide.json()["approved"] is False
 
-    # Now visible publicly
-    pub_after = await client.get("/api/v1/guestbook")
-    assert any(e["author"] == "Alex" for e in pub_after.json())
+    pub_hidden = await client.get("/api/v1/guestbook")
+    assert all(e["author"] != "Alex" for e in pub_hidden.json())
+
+    deleted = await client.delete(
+        f"/api/v1/admin/guestbook/{created['id']}",
+        headers=headers,
+    )
+    assert deleted.status_code == 204
 
 
 async def test_admin_project_crud(client: AsyncClient) -> None:

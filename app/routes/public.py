@@ -1,6 +1,8 @@
 import json
+import time
+from collections import defaultdict
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -24,6 +26,23 @@ from ..models import (
 )
 
 router = APIRouter(prefix="/api/v1", tags=["public"])
+
+_GUESTBOOK_RATE_WINDOW_SEC = 60.0
+_GUESTBOOK_MAX_PER_WINDOW = 5
+_guestbook_hits: dict[str, list[float]] = defaultdict(list)
+
+
+def _check_guestbook_rate_limit(request: Request) -> None:
+    ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    recent = [t for t in _guestbook_hits[ip] if now - t < _GUESTBOOK_RATE_WINDOW_SEC]
+    if len(recent) >= _GUESTBOOK_MAX_PER_WINDOW:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many guestbook notes. Please wait a minute before posting again.",
+        )
+    recent.append(now)
+    _guestbook_hits[ip] = recent
 
 
 def _profile_to_out(rec: ProfileRecord) -> ProfilePayload:
@@ -200,13 +219,15 @@ async def list_approved_guestbook(
 )
 async def submit_guestbook_entry(
     body: GuestbookCreate,
+    request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> GuestbookOut:
+    _check_guestbook_rate_limit(request)
     rec = GuestbookRecord(
         author=body.author.strip(),
         role_or_org=body.roleOrOrg.strip() if body.roleOrOrg else None,
         message=body.message.strip(),
-        approved=False,
+        approved=True,
     )
     session.add(rec)
     await session.commit()

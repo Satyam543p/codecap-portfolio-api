@@ -33,8 +33,16 @@ _COLUMN_MIGRATIONS: list[tuple[str, str, str]] = [
 
 
 def create_engine_from_url(url: str) -> AsyncEngine:
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_async_engine(url, echo=False, future=True, connect_args=connect_args)
+    is_sqlite = url.startswith("sqlite")
+    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    return create_async_engine(
+        url,
+        echo=False,
+        future=True,
+        connect_args=connect_args,
+        pool_pre_ping=not is_sqlite,
+        pool_recycle=300 if not is_sqlite else -1,
+    )
 
 
 engine = create_engine_from_url(settings.async_database_url)
