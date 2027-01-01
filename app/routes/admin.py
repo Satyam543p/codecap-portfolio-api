@@ -15,6 +15,7 @@ from ..models import (
     GuestbookOut,
     GuestbookRecord,
     GuestbookUpdate,
+    PostCommentRecord,
     PostPayload,
     PostRecord,
     ProfilePayload,
@@ -301,6 +302,29 @@ async def delete_project(
     await session.commit()
 
 
+@router.delete(
+    "/posts/{slug}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def admin_delete_post_comment(
+    slug: str,
+    comment_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    rec = (
+        await session.exec(
+            select(PostCommentRecord).where(
+                PostCommentRecord.id == comment_id,
+                PostCommentRecord.slug == slug,
+            )
+        )
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found.")
+    await session.delete(rec)
+    await session.commit()
+
+
 @router.post("/timeline", response_model=TimelinePayload, status_code=status.HTTP_201_CREATED)
 async def create_timeline_entry(
     body: TimelinePayload,
@@ -369,6 +393,29 @@ async def delete_timeline_entry(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Timeline entry not found."
         )
+    await session.delete(rec)
+    await session.commit()
+
+
+@router.delete(
+    "/posts/{slug}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def admin_delete_post_comment(
+    slug: str,
+    comment_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    rec = (
+        await session.exec(
+            select(PostCommentRecord).where(
+                PostCommentRecord.id == comment_id,
+                PostCommentRecord.slug == slug,
+            )
+        )
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found.")
     await session.delete(rec)
     await session.commit()
 
@@ -443,6 +490,29 @@ async def delete_post(
     rec = (await session.exec(select(PostRecord).where(PostRecord.slug == slug))).first()
     if not rec:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found.")
+    await session.delete(rec)
+    await session.commit()
+
+
+@router.delete(
+    "/posts/{slug}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def admin_delete_post_comment(
+    slug: str,
+    comment_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    rec = (
+        await session.exec(
+            select(PostCommentRecord).where(
+                PostCommentRecord.id == comment_id,
+                PostCommentRecord.slug == slug,
+            )
+        )
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found.")
     await session.delete(rec)
     await session.commit()
 
@@ -532,5 +602,28 @@ async def delete_guestbook_entry(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Guestbook entry not found."
         )
+    await session.delete(rec)
+    await session.commit()
+
+
+@router.delete(
+    "/posts/{slug}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def admin_delete_post_comment(
+    slug: str,
+    comment_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    rec = (
+        await session.exec(
+            select(PostCommentRecord).where(
+                PostCommentRecord.id == comment_id,
+                PostCommentRecord.slug == slug,
+            )
+        )
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found.")
     await session.delete(rec)
     await session.commit()

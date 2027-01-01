@@ -339,3 +339,26 @@ async def update_post_comment(
     await session.commit()
     await session.refresh(rec)
     return _comment_to_out(rec)
+
+
+@router.delete(
+    "/posts/{slug}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_own_post_comment(
+    slug: str,
+    comment_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    rec = (
+        await session.exec(
+            select(PostCommentRecord).where(
+                PostCommentRecord.id == comment_id,
+                PostCommentRecord.slug == slug,
+            )
+        )
+    ).first()
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found.")
+    await session.delete(rec)
+    await session.commit()

@@ -158,3 +158,21 @@ async def test_post_engagement_flow(client: AsyncClient) -> None:
     assert fetched.json()["likesCount"] == 1
     assert len(fetched.json()["comments"]) == 1
     assert fetched.json()["comments"][0]["author"] == "Friend"
+
+    # Public user can delete own session comment
+    deleted_own = await client.delete(f"/api/v1/posts/{slug}/comments/{comment_id}")
+    assert deleted_own.status_code == 204
+
+    # Admin can delete any comment (requires Bearer token)
+    created2 = await client.post(
+        f"/api/v1/posts/{slug}/comments",
+        json={"author": "Spammer", "text": "Remove me"},
+    )
+    cid2 = created2.json()["id"]
+    unauth_del = await client.delete(f"/api/v1/admin/posts/{slug}/comments/{cid2}")
+    assert unauth_del.status_code == 401
+    admin_del = await client.delete(
+        f"/api/v1/admin/posts/{slug}/comments/{cid2}",
+        headers={"Authorization": f"Bearer {settings.admin_token}"},
+    )
+    assert admin_del.status_code == 204
