@@ -1,6 +1,7 @@
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import text
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -295,18 +296,23 @@ async def toggle_post_like(
         window_sec=60.0,
         detail="Too many like requests. Please slow down.",
     )
-    like_rec = (
-        await session.exec(select(PostLikeRecord).where(PostLikeRecord.slug == slug))
-    ).first()
-    if not like_rec:
+    res = await session.exec(
+        text(
+            "UPDATE post_likes "
+            "SET likes_count = CASE "
+            "WHEN likes_count + :delta < 0 THEN 0 "
+            "ELSE likes_count + :delta END "
+            "WHERE slug = :slug"
+        ).bindparams(delta=body.delta, slug=slug)
+    )
+    if (res.rowcount or 0) == 0:
         like_rec = PostLikeRecord(slug=slug, likes_count=max(0, body.delta))
         session.add(like_rec)
-    else:
-        like_rec.likes_count = max(0, like_rec.likes_count + body.delta)
-        session.add(like_rec)
     await session.commit()
-    await session.refresh(like_rec)
-    return {"likesCount": like_rec.likes_count}
+    refreshed = (
+        await session.exec(select(PostLikeRecord).where(PostLikeRecord.slug == slug))
+    ).first()
+    return {"likesCount": refreshed.likes_count if refreshed else 0}
 
 
 @router.post(
