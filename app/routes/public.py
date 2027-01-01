@@ -169,6 +169,27 @@ async def list_published_posts(
     return [_post_to_out(p) for p in recs]
 
 
+@router.get("/posts/engagements", response_model=dict[str, PostEngagementOut])
+async def get_all_post_engagements(
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, PostEngagementOut]:
+    like_recs = (await session.exec(select(PostLikeRecord))).all()
+    comment_recs = (
+        await session.exec(select(PostCommentRecord).order_by(PostCommentRecord.id.desc()))
+    ).all()
+
+    out: dict[str, PostEngagementOut] = {}
+    for lr in like_recs:
+        out[lr.slug] = PostEngagementOut(likesCount=lr.likes_count, comments=[])
+    for cr in comment_recs:
+        entry = out.get(cr.slug)
+        if not entry:
+            entry = PostEngagementOut(likesCount=0, comments=[])
+            out[cr.slug] = entry
+        entry.comments.append(_comment_to_out(cr))
+    return out
+
+
 @router.get("/posts/{slug}", response_model=PostPayload)
 async def get_published_post(
     slug: str,

@@ -159,6 +159,11 @@ async def test_post_engagement_flow(client: AsyncClient) -> None:
     assert len(fetched.json()["comments"]) == 1
     assert fetched.json()["comments"][0]["author"] == "Friend"
 
+    bulk = await client.get("/api/v1/posts/engagements")
+    assert bulk.status_code == 200
+    assert bulk.json()[slug]["likesCount"] == 1
+    assert len(bulk.json()[slug]["comments"]) == 1
+
     # Public user can delete own session comment
     deleted_own = await client.delete(f"/api/v1/posts/{slug}/comments/{comment_id}")
     assert deleted_own.status_code == 204
