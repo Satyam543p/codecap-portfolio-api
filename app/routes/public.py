@@ -1,7 +1,9 @@
+import asyncio
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -133,21 +135,30 @@ def _guestbook_to_out(rec: GuestbookRecord) -> GuestbookOut:
 async def get_portfolio_content(
     session: AsyncSession = Depends(get_session),
 ) -> ContentBundleOut:
-    profile_rec = (
-        await session.exec(select(ProfileRecord).where(ProfileRecord.id == 1))
-    ).first()
+    maker = async_sessionmaker(
+        AsyncEngine(session.get_bind()), class_=AsyncSession, expire_on_commit=False
+    )
+
+    async def _fetch_profile():
+        async with maker() as s:
+            return (await s.exec(select(ProfileRecord).where(ProfileRecord.id == 1))).first()
+
+    async def _fetch_projects():
+        async with maker() as s:
+            return (await s.exec(select(ProjectRecord).order_by(ProjectRecord.sort_order))).all()
+
+    async def _fetch_timeline():
+        async with maker() as s:
+            return (await s.exec(select(TimelineRecord).order_by(TimelineRecord.sort_order))).all()
+
+    profile_rec, projects_recs, timeline_recs = await asyncio.gather(
+        _fetch_profile(), _fetch_projects(), _fetch_timeline()
+    )
     if not profile_rec:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Profile not initialized.",
         )
-
-    projects_recs = (
-        await session.exec(select(ProjectRecord).order_by(ProjectRecord.sort_order))
-    ).all()
-    timeline_recs = (
-        await session.exec(select(TimelineRecord).order_by(TimelineRecord.sort_order))
-    ).all()
 
     return ContentBundleOut(
         profile=_profile_to_out(profile_rec),
@@ -174,10 +185,21 @@ async def list_published_posts(
 async def get_all_post_engagements(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, PostEngagementOut]:
-    like_recs = (await session.exec(select(PostLikeRecord))).all()
-    comment_recs = (
-        await session.exec(select(PostCommentRecord).order_by(PostCommentRecord.id.desc()))
-    ).all()
+    maker = async_sessionmaker(
+        AsyncEngine(session.get_bind()), class_=AsyncSession, expire_on_commit=False
+    )
+
+    async def _fetch_likes():
+        async with maker() as s:
+            return (await s.exec(select(PostLikeRecord))).all()
+
+    async def _fetch_comments():
+        async with maker() as s:
+            return (
+                await s.exec(select(PostCommentRecord).order_by(PostCommentRecord.id.desc()))
+            ).all()
+
+    like_recs, comment_recs = await asyncio.gather(_fetch_likes(), _fetch_comments())
 
     out: dict[str, PostEngagementOut] = {}
     for lr in like_recs:

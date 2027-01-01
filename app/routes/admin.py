@@ -1,9 +1,11 @@
+import asyncio
 import json
 import uuid
 from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -54,31 +56,48 @@ MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 async def get_admin_snapshot(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, object]:
-    profile_rec = (
-        await session.exec(select(ProfileRecord).where(ProfileRecord.id == 1))
-    ).first()
+    maker = async_sessionmaker(
+        AsyncEngine(session.get_bind()), class_=AsyncSession, expire_on_commit=False
+    )
+
+    async def _fetch_profile():
+        async with maker() as s:
+            return (await s.exec(select(ProfileRecord).where(ProfileRecord.id == 1))).first()
+
+    async def _fetch_projects():
+        async with maker() as s:
+            return (await s.exec(select(ProjectRecord).order_by(ProjectRecord.sort_order))).all()
+
+    async def _fetch_timeline():
+        async with maker() as s:
+            return (await s.exec(select(TimelineRecord).order_by(TimelineRecord.sort_order))).all()
+
+    async def _fetch_posts():
+        async with maker() as s:
+            return (await s.exec(select(PostRecord).order_by(PostRecord.published_at.desc()))).all()
+
+    async def _fetch_guestbook():
+        async with maker() as s:
+            return (
+                await s.exec(
+                    select(GuestbookRecord).order_by(
+                        GuestbookRecord.pinned.desc(), GuestbookRecord.id.desc()
+                    )
+                )
+            ).all()
+
+    profile_rec, projects_recs, timeline_recs, posts_recs, guestbook_recs = await asyncio.gather(
+        _fetch_profile(),
+        _fetch_projects(),
+        _fetch_timeline(),
+        _fetch_posts(),
+        _fetch_guestbook(),
+    )
     if not profile_rec:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Profile not initialized.",
         )
-
-    projects_recs = (
-        await session.exec(select(ProjectRecord).order_by(ProjectRecord.sort_order))
-    ).all()
-    timeline_recs = (
-        await session.exec(select(TimelineRecord).order_by(TimelineRecord.sort_order))
-    ).all()
-    posts_recs = (
-        await session.exec(select(PostRecord).order_by(PostRecord.published_at.desc()))
-    ).all()
-    guestbook_recs = (
-        await session.exec(
-            select(GuestbookRecord).order_by(
-                GuestbookRecord.pinned.desc(), GuestbookRecord.id.desc()
-            )
-        )
-    ).all()
 
     return {
         "content": ContentBundleOut(
